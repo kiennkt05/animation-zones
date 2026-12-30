@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -30,7 +32,9 @@ internal static class Program
             }
             try
             {
-                using (var app = new ZoneApp(signal, startup))
+                string profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Animation Zones");
+                using (var app = new ZoneApp(profile, signal, startup))
                     Application.Run(app);
             }
             finally { instance.ReleaseMutex(); }
@@ -44,6 +48,8 @@ internal sealed class ZoneApp : ApplicationContext
     private readonly string selectionFile;
     private readonly string libraryFolder;
     private readonly string placementFile;
+    private readonly string urlFile;
+    private readonly string onlineFolder;
     private DisplayPlacement placement;
     private readonly DesktopBand band = new DesktopBand();
     private readonly AnimationWindow overlay = new AnimationWindow();
@@ -58,24 +64,41 @@ internal sealed class ZoneApp : ApplicationContext
     private bool visible = true;
     private string positionStatus;
     private string message;
+    private string fallbackFile = AnimationWindow.BuiltIn;
+    private Uri onlineUri;
+    private string onlineFile;
+    private CancellationTokenSource pendingDownload;
+    private DateTime retryOnlineAt;
+    private bool hadNetwork = true;
 
-    public ZoneApp(EventWaitHandle openLibrary, bool startup)
+    public ZoneApp(string profile, EventWaitHandle openLibrary, bool startup)
     {
         this.openLibrary = openLibrary;
-        string local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Animation Zones");
-        libraryFolder = Path.Combine(local, "Animations");
-        selectionFile = Path.Combine(local, "AnimationZones.selection");
-        placementFile = Path.Combine(local, "display.json");
+        libraryFolder = Path.Combine(profile, "Animations");
+        selectionFile = Path.Combine(profile, "AnimationZones.selection");
+        placementFile = Path.Combine(profile, "display.json");
+        urlFile = Path.Combine(profile, "video-url.txt");
+        onlineFolder = Path.Combine(profile, "Online");
         placement = DisplayPlacement.Load(placementFile);
         overlay.WorkAreaChanged += band.NotifyPositionChanged;
         overlay.ShellRestarted += band.Release;
-        overlay.PlaybackFailed += delegate(string error)
+        overlay.PlaybackFailed += delegate(string file, string error)
         {
-            message = error;
-            SaveSelection(AnimationWindow.BuiltIn);
+            if (file == onlineFile)
+            {
+                RestoreLocalPlayback();
+                retryOnlineAt = DateTime.MaxValue;
+                message = "Windows could not play the online video. Using your local animation.";
+            }
+            else
+            {
+                fallbackFile = AnimationWindow.BuiltIn;
+                SaveSelection(fallbackFile);
+                message = error;
+            }
             RefreshLibrary();
             if (library == null || !library.Visible)
-                tray.ShowBalloonTip(3500, "Animation Zones", error, ToolTipIcon.Warning);
+                tray.ShowBalloonTip(3500, "Animation Zones", message, ToolTipIcon.Warning);
         };
 
         icon = new Icon(typeof(Program), "AnimationZones.ico");
@@ -100,9 +123,11 @@ internal sealed class ZoneApp : ApplicationContext
 
         UpdateZone();
         RestoreSelection();
+        RestoreVideoUrl();
         updates.Tick += delegate
         {
             UpdateZone();
+            UpdateOnlinePlayback();
             if (openLibrary.WaitOne(0)) OpenLibrary();
         };
         updates.Start();
@@ -145,7 +170,8 @@ internal sealed class ZoneApp : ApplicationContext
     {
         if (library == null || library.IsDisposed)
         {
-            library = new LibraryWindow(Choose, Import, ToggleVisibility, TogglePause, OpenFolder, ConfigureDisplay, ExitThread);
+            library = new LibraryWindow(Choose, Import, ToggleVisibility, TogglePause, OpenFolder,
+                SelectVideoUrl, ConfigureDisplay, ExitThread);
             library.Icon = icon;
         }
         if (!library.Visible)
@@ -190,6 +216,8 @@ internal sealed class ZoneApp : ApplicationContext
         try
         {
             overlay.Play(path);
+            DisableVideoUrl();
+            fallbackFile = path;
             message = null;
             SaveSelection(path);
         }
@@ -200,6 +228,138 @@ internal sealed class ZoneApp : ApplicationContext
             message = error.Message;
         }
         RefreshLibrary();
+    }
+
+    private void SelectVideoUrl()
+    {
+        using (var dialog = new VideoUrlDialog(onlineUri))
+        {
+            dialog.Icon = icon;
+            if (dialog.ShowDialog(library) != DialogResult.OK) return;
+            CancelDownload();
+            RestoreLocalPlayback();
+            onlineUri = dialog.VideoUri;
+            retryOnlineAt = DateTime.MinValue;
+            try { SaveText(urlFile, onlineUri.AbsoluteUri); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            message = null;
+            hadNetwork = true;
+            UpdateOnlinePlayback();
+        }
+    }
+
+    private void RestoreVideoUrl()
+    {
+        try
+        {
+            Uri remembered;
+            if (File.Exists(urlFile) && OnlineVideo.TryParse(File.ReadAllText(urlFile), out remembered))
+                onlineUri = remembered;
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private void DisableVideoUrl()
+    {
+        if (onlineUri != null)
+        {
+            onlineUri = null;
+            OnlineVideo.Delete(urlFile);
+        }
+        CancelDownload();
+        ClearOnlineFile();
+    }
+
+    private void UpdateOnlinePlayback()
+    {
+        if (onlineUri == null) return;
+        bool connected = NetworkInterface.GetIsNetworkAvailable();
+        if (!connected)
+        {
+            if (hadNetwork)
+            {
+                CancelDownload();
+                RestoreLocalPlayback();
+                message = "Offline. Using your local animation.";
+                RefreshLibrary();
+            }
+            hadNetwork = false;
+            return;
+        }
+        if (!hadNetwork) retryOnlineAt = DateTime.MinValue;
+        hadNetwork = true;
+        if (pendingDownload == null && onlineFile == null && DateTime.UtcNow >= retryOnlineAt)
+            LoadVideoUrl();
+    }
+
+    private async void LoadVideoUrl()
+    {
+        var request = new CancellationTokenSource();
+        pendingDownload = request;
+        string file = null;
+        message = "Loading online video. Your local animation keeps playing.";
+        RefreshLibrary();
+        try
+        {
+            file = await OnlineVideo.DownloadAsync(onlineUri, onlineFolder, request.Token);
+            if (pendingDownload != request) return;
+            overlay.Play(file);
+            onlineFile = file;
+            file = null;
+            message = null;
+        }
+        catch (Exception error)
+        {
+            if (!(error is HttpRequestException || error is InvalidDataException || error is IOException ||
+                error is OperationCanceledException || error is ObjectDisposedException ||
+                error is UnauthorizedAccessException || error is ArgumentException || error is ExternalException))
+                throw;
+            if (pendingDownload != request) return;
+            RestoreLocalPlayback();
+            retryOnlineAt = error is InvalidDataException ? DateTime.MaxValue : DateTime.UtcNow.AddMinutes(1);
+            message = error is InvalidDataException
+                ? "Use a direct video file URL. Playing your local animation."
+                : "Online video unavailable. Playing your local animation.";
+        }
+        finally
+        {
+            OnlineVideo.Delete(file);
+            if (pendingDownload == request)
+            {
+                pendingDownload = null;
+                RefreshLibrary();
+            }
+            request.Dispose();
+        }
+    }
+
+    private void RestoreLocalPlayback()
+    {
+        try { overlay.Play(fallbackFile); }
+        catch (Exception error)
+        {
+            if (!(error is IOException || error is UnauthorizedAccessException ||
+                  error is ArgumentException || error is ExternalException)) throw;
+            fallbackFile = AnimationWindow.BuiltIn;
+            overlay.Play(fallbackFile);
+            SaveSelection(fallbackFile);
+        }
+        ClearOnlineFile();
+    }
+
+    private void ClearOnlineFile()
+    {
+        OnlineVideo.Delete(onlineFile);
+        onlineFile = null;
+    }
+
+    private void CancelDownload()
+    {
+        var request = pendingDownload;
+        pendingDownload = null;
+        if (request != null) request.Cancel();
     }
 
     private async void Import(string[] files)
@@ -291,7 +451,9 @@ internal sealed class ZoneApp : ApplicationContext
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-        library.RefreshItems(paths, overlay.ActiveFile, positionStatus, message, visible, overlay.Paused);
+        string name = onlineFile != null ? "Online video · " + onlineUri.Host :
+            overlay.ActiveFile == AnimationWindow.BuiltIn ? "Aurora" : Path.GetFileNameWithoutExtension(overlay.ActiveFile);
+        library.RefreshItems(paths, overlay.ActiveFile, positionStatus, message, name, visible, overlay.Paused);
     }
 
     private void RestoreSelection()
@@ -303,7 +465,11 @@ internal sealed class ZoneApp : ApplicationContext
             if (name.Length > 0 && name == Path.GetFileName(name) && Supported(name))
             {
                 string path = Path.Combine(libraryFolder, name);
-                if (File.Exists(path)) Choose(path);
+                if (File.Exists(path))
+                {
+                    fallbackFile = path;
+                    RestoreLocalPlayback();
+                }
             }
         }
         catch (IOException) { }
@@ -314,17 +480,22 @@ internal sealed class ZoneApp : ApplicationContext
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(selectionFile));
-            string pending = selectionFile + ".tmp";
-            File.WriteAllText(pending, Path.GetFileName(path));
-            if (File.Exists(selectionFile)) File.Replace(pending, selectionFile, null);
-            else File.Move(pending, selectionFile);
+            SaveText(selectionFile, Path.GetFileName(path));
         }
         catch (Exception error)
         {
             if (!(error is IOException || error is UnauthorizedAccessException)) throw;
             message = "The animation is playing, but its selection could not be saved.";
         }
+    }
+
+    private static void SaveText(string file, string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(file));
+        string pending = file + ".tmp";
+        File.WriteAllText(pending, text);
+        if (File.Exists(file)) File.Replace(pending, file, null);
+        else File.Move(pending, file);
     }
 
     private static bool Supported(string path)
@@ -337,8 +508,10 @@ internal sealed class ZoneApp : ApplicationContext
     protected override void ExitThreadCore()
     {
         updates.Stop();
+        CancelDownload();
         band.Release();
         overlay.Close();
+        ClearOnlineFile();
         tray.Visible = false;
         base.ExitThreadCore();
     }

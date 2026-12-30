@@ -1,4 +1,4 @@
-# Animation Zones
+# <img src="assets/animation-zones.png" width="48" align="middle" alt=""> Animation Zones
 
 Official home of **Animation Zones**, a standalone Windows desktop extension that reserves an animated strip at the bottom of a display. Its click-through playback leaves the workspace above the strip available for regular app windows. Animation Zones works directly with Windows and runs independently of PowerToys.
 
@@ -17,9 +17,15 @@ Animation Zones remembers the display, row height, and selected animation in you
 
 Create a shortcut to **Animation Zones.exe** and append `--startup` to its **Target** after the closing quote around the executable path. Put the shortcut in your [Windows Startup folder](https://support.microsoft.com/en-us/windows/experience/startup-boot/configure-startup-applications-in-windows). Animation Zones will start in the tray and restore the saved row when its display is available.
 
+### Play a video URL
+
+Open **Video URL…**, paste a direct HTTP or HTTPS link to a video file, and choose **Play URL**. H.264 MP4 works with the same settings as an imported clip. For example, use the [direct Moving Castle Strip link](https://github.com/kiennkt05/animation-zones/releases/download/v1.1.0/Moving.Castle.Strip.mp4).
+
+Your last selected local animation keeps playing while the video downloads and whenever the URL is unavailable. **Aurora** is the fallback when there is no playable local selection. Animation Zones remembers the URL across launches and retries connection failures in the background. Select a local animation and click **Play selected** to turn off URL playback.
+
 ## Samples and creation prompts
 
-Both samples are silent 10-second H.264 loops at **1920 × 224, 30 fps**, ready to import. The prompts below describe the visuals and export settings for making variations in a video generation or animation tool.
+The samples are silent H.264 loops at **1920 × 224**, ready to import. The prompts describe the visuals and export settings for making variations in a video generation or animation tool.
 
 ### Aurora
 
@@ -37,13 +43,21 @@ Both samples are silent 10-second H.264 loops at **1920 × 224, 30 fps**, ready 
 
 > Create a 10-second, seamless, ambient coastline for a 1920 × 224 desktop strip. A low, dark island line separates an indigo sky from a moonlit sea. Several thin turquoise bands of bioluminescent surf undulate at different speeds, with small glints that fade through the foam. Keep the camera locked, the horizon slightly above center, and the movement gentle enough for peripheral vision. Match the wave phase and brightness across the loop boundary. Export a silent H.264 MP4 at 1920 × 224, 30 fps, with yuv420p pixel format. Leave the frame free of text, logos, borders, and letterboxing.
 
+### Moving Castle Strip
+
+[![Moving Castle Strip sample frame](samples/moving-castle-strip.png)](samples/Moving%20Castle%20Strip.mp4)
+
+[Get Moving Castle Strip.mp4](samples/Moving%20Castle%20Strip.mp4) · 60 seconds at 60 fps
+
+> Create a painterly landscape with rolling green hills, distant mountains, drifting clouds, and a sky that fades from teal to warm yellow. A walking castle with colorful flags, a small running boy, and a scarecrow silhouette travel slowly from left to right. Keep the camera locked and let the hills and clouds drift at different speeds. Clear the figures from the frame before they re-enter so the landscape stays continuous at the join. Export a silent 60-second H.264 loop at 1920 × 224, 60 fps, with yuv420p pixel format.
+
 For a different row size, export at the dimensions shown in the library to keep the full composition visible. Animation Zones fills the strip and crops media with a different aspect ratio. It mutes MP4s and loops the whole file with no app-imposed duration limit.
 
 ## Windows support
 
 - **Runtime** — 64-bit Windows 10 or 11 with .NET Framework 4.8 and Windows media playback components for MP4.
 - **Work area** — Uses the Windows desktop appbar API on the chosen display. Maximized desktop windows respect the reservation. Animation Zones also nudges ordinary overlapping windows above the row. Elevated windows, protected windows, and exclusive full-screen apps can override these behaviors.
-- **Storage** — Imported clips and settings stay under `%LOCALAPPDATA%\Animation Zones`. The app makes its playback and placement decisions locally.
+- **Storage** — Imported clips, settings, and temporary URL downloads stay under `%LOCALAPPDATA%\Animation Zones`. The app connects to the video host when you configure an online source.
 - **Release signing** — The executable is unsigned. You can build it locally from the source below.
 
 ## Build from source

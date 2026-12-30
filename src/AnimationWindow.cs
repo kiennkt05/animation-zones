@@ -20,7 +20,7 @@ internal sealed class AnimationWindow : Form
     private ElementHost videoHost;
     private MediaElement video;
 
-    public event Action<string> PlaybackFailed;
+    public event Action<string, string> PlaybackFailed;
     public event Action WorkAreaChanged;
     public event Action ShellRestarted;
     public bool Paused { get; private set; }
@@ -177,12 +177,13 @@ internal sealed class AnimationWindow : Form
 
     private void ReportVideoError(MediaElement source, string message)
     {
-        BeginInvoke((MethodInvoker)delegate
+        source.Dispatcher.BeginInvoke(new Action(delegate
         {
             if (IsDisposed || video != source) return;
+            string failedFile = ActiveFile;
             Play(BuiltIn);
-            if (PlaybackFailed != null) PlaybackFailed(message);
-        });
+            if (PlaybackFailed != null) PlaybackFailed(failedFile, message);
+        }));
     }
 
     private void UpdatePlayback()

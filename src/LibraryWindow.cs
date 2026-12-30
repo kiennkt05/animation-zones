@@ -23,14 +23,14 @@ internal sealed class LibraryWindow : Form
     private string active;
 
     public LibraryWindow(Action<string> choose, Action<string[]> import, Action toggleVisibility,
-                         Action togglePause, Action openFolder, Action configureDisplay, Action exit)
+                         Action togglePause, Action openFolder, Action selectUrl, Action configureDisplay, Action exit)
     {
         this.choose = choose;
         Text = "Animation Zones";
         Font = new Font("Segoe UI", 10);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(590, 432);
-        MinimumSize = new Size(560, 390);
+        ClientSize = new Size(620, 432);
+        MinimumSize = new Size(610, 390);
         StartPosition = FormStartPosition.Manual;
         BackColor = Surface;
         ForeColor = Fore;
@@ -100,6 +100,7 @@ internal sealed class LibraryWindow : Form
         play = NewButton("Play selected", PlaySelection, false);
         actions.Controls.Add(add);
         actions.Controls.Add(play);
+        actions.Controls.Add(NewButton("Video URL…", selectUrl, false));
         actions.Controls.Add(NewButton("Open folder", openFolder, false));
         layout.Controls.Add(actions, 0, 3);
 
@@ -127,7 +128,7 @@ internal sealed class LibraryWindow : Form
     }
 
     public void RefreshItems(string[] available, string playing, string position, string message,
-                             bool visible, bool paused)
+                             string playbackName, bool visible, bool paused)
     {
         if (!paths.SequenceEqual(available, StringComparer.OrdinalIgnoreCase))
         {
@@ -151,8 +152,7 @@ internal sealed class LibraryWindow : Form
         status.Text = position;
         toggle.Text = visible ? "Release lower row" : "Reserve lower row";
         pause.Text = paused ? "Resume" : "Pause";
-        string nowPlaying = active == AnimationWindow.BuiltIn ? "Aurora" : Path.GetFileNameWithoutExtension(active);
-        notice.Text = message ?? (visible ? "Selected animation  ·  " + nowPlaying : "Lower row released");
+        notice.Text = message ?? (visible ? "Selected animation  ·  " + playbackName : "Lower row released");
         notice.ForeColor = message == null ? Quiet : Color.FromArgb(255, 185, 140);
     }
 

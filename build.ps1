@@ -15,6 +15,7 @@ $null = New-Item -ItemType Directory -Path (Split-Path -Parent $output) -Force
 $icon = Join-Path $sourceRoot 'Animation Zones.ico'
 $references = @(
     'System.Drawing.dll'
+    'System.Net.Http.dll'
     'System.Windows.Forms.dll'
     'System.Runtime.Serialization.dll'
     'System.Xaml.dll'
