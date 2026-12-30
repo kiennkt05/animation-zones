@@ -7,6 +7,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using System.Windows.Forms.Integration;
+using Canvas = System.Windows.Controls.Canvas;
 using MediaElement = System.Windows.Controls.MediaElement;
 using MediaState = System.Windows.Controls.MediaState;
 
@@ -19,6 +20,10 @@ internal sealed class AnimationWindow : Form
     private GifLoop gif;
     private ElementHost videoHost;
     private MediaElement video;
+    private Control inlinePlayer;
+
+    private const int PassiveWindow = 0x00080000 | 0x00000020;
+    private const int NoActivate = 0x08000000;
 
     public event Action<string, string> PlaybackFailed;
     public event Action WorkAreaChanged;
@@ -49,8 +54,8 @@ internal sealed class AnimationWindow : Form
         get
         {
             var styles = base.CreateParams;
-            const int ClickThroughLayer = 0x00080000 | 0x00000020 | 0x08000000 | 0x00000080;
-            styles.ExStyle |= ClickThroughLayer;
+            styles.ExStyle |= 0x00000080 | NoActivate;
+            if (inlinePlayer == null) styles.ExStyle |= PassiveWindow;
             return styles;
         }
     }
@@ -58,13 +63,18 @@ internal sealed class AnimationWindow : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        SetLayeredWindowAttributes(Handle, 0, 255, 2);
+        if (inlinePlayer == null) SetLayeredWindowAttributes(Handle, 0, 255, 2);
         int square = 1;
         DwmSetWindowAttribute(Handle, 33, ref square, sizeof(int));
     }
 
     protected override void WndProc(ref Message message)
     {
+        if (inlinePlayer != null && message.Msg == 0x0021) // WM_MOUSEACTIVATE
+        {
+            message.Result = new IntPtr(3); // MA_NOACTIVATE
+            return;
+        }
         base.WndProc(ref message);
         if (message.Msg == DesktopBand.Callback && message.WParam.ToInt32() == 1)
         {
@@ -76,10 +86,12 @@ internal sealed class AnimationWindow : Form
 
     public void ShowInZone(Rectangle bounds)
     {
+        bool moved = Bounds != bounds || !Visible;
         if (Bounds != bounds) Bounds = bounds;
         if (!Visible) Show();
         // A monitor DPI transition can change the proposed WinForms bounds.
         if (Bounds != bounds) Bounds = bounds;
+        if (moved && inlinePlayer != null) SendToBack();
         UpdatePlayback();
     }
 
@@ -105,6 +117,43 @@ internal sealed class AnimationWindow : Form
     {
         Paused = !Paused;
         UpdatePlayback();
+    }
+
+    public void AttachPlayer(Control player, Rectangle displayBounds)
+    {
+        inlinePlayer = player;
+        SetInlineInput(true);
+        TopMost = false;
+        SendToBack();
+        ShowInZone(displayBounds);
+        player.Dock = DockStyle.Fill;
+        Controls.Add(player);
+        player.BringToFront();
+    }
+
+    public void DetachPlayer(Control player, Rectangle? rowBounds)
+    {
+        if (inlinePlayer != player) return;
+        Controls.Remove(player);
+        inlinePlayer = null;
+        if (!IsDisposed && !Disposing)
+        {
+            if (rowBounds.HasValue) ShowInZone(rowBounds.Value);
+            else Hide();
+            SetInlineInput(false);
+            TopMost = true;
+            UpdatePlayback();
+            Invalidate();
+        }
+    }
+
+    private void SetInlineInput(bool interactive)
+    {
+        if (!IsHandleCreated) return;
+        int styles = GetWindowLong(Handle, -20);
+        SetWindowLong(Handle, -20, interactive ? styles & ~PassiveWindow : styles | PassiveWindow);
+        SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0037);
+        if (!interactive) SetLayeredWindowAttributes(Handle, 0, 255, 2);
     }
 
     protected override void OnVisibleChanged(EventArgs e)
@@ -151,10 +200,24 @@ internal sealed class AnimationWindow : Form
             UnloadedBehavior = MediaState.Manual,
             IsMuted = true,
             ScrubbingEnabled = true,
-            Stretch = System.Windows.Media.Stretch.UniformToFill,
-            ClipToBounds = true
+            Stretch = System.Windows.Media.Stretch.Fill
         };
         MediaElement current = video;
+        var viewport = new Canvas { ClipToBounds = true, Background = System.Windows.Media.Brushes.Black };
+        viewport.Children.Add(current);
+        Action layout = delegate
+        {
+            if (video != current || current.NaturalVideoWidth <= 0 || current.NaturalVideoHeight <= 0 ||
+                viewport.ActualWidth <= 0 || viewport.ActualHeight <= 0) return;
+            System.Windows.Rect bounds = VideoFrameLayout.Cover(
+                new System.Windows.Size(current.NaturalVideoWidth, current.NaturalVideoHeight),
+                new System.Windows.Size(viewport.ActualWidth, viewport.ActualHeight));
+            current.Width = bounds.Width;
+            current.Height = bounds.Height;
+            Canvas.SetLeft(current, bounds.X);
+            Canvas.SetTop(current, bounds.Y);
+        };
+        viewport.SizeChanged += delegate { layout(); };
         current.MediaEnded += delegate
         {
             if (video != current) return;
@@ -163,15 +226,18 @@ internal sealed class AnimationWindow : Form
         };
         current.MediaOpened += delegate
         {
-            if (current.NaturalVideoWidth <= 0)
+            if (current.NaturalVideoWidth <= 0 || current.NaturalVideoHeight <= 0)
                 ReportVideoError(current, "This MP4 does not contain a playable video track.");
+            else
+                layout();
         };
         current.MediaFailed += delegate
         {
             ReportVideoError(current, "Windows could not play this MP4. Try an H.264 MP4 or an animated GIF.");
         };
-        videoHost = new ElementHost { Dock = DockStyle.Fill, Child = video, BackColor = Color.Black, TabStop = false };
+        videoHost = new ElementHost { Dock = DockStyle.Fill, Child = viewport, BackColor = Color.Black, TabStop = false };
         Controls.Add(videoHost);
+        if (inlinePlayer != null) inlinePlayer.BringToFront();
         video.Source = new Uri(file);
     }
 
@@ -188,7 +254,7 @@ internal sealed class AnimationWindow : Form
 
     private void UpdatePlayback()
     {
-        bool running = Visible && !Paused;
+        bool running = Visible && !Paused && inlinePlayer == null;
         if (running) clock.Start();
         else clock.Stop();
         animation.Enabled = running && video == null;
@@ -220,8 +286,25 @@ internal sealed class AnimationWindow : Form
     private static extern int RegisterWindowMessage(string name);
     [DllImport("user32.dll")]
     private static extern bool SetLayeredWindowAttributes(IntPtr handle, uint key, byte alpha, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowLong(IntPtr handle, int index);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetWindowLong(IntPtr handle, int index, int value);
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr handle, IntPtr order, int x, int y, int width, int height, uint flags);
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr handle, int attribute, ref int value, int size);
+}
+
+internal static class VideoFrameLayout
+{
+    public static System.Windows.Rect Cover(System.Windows.Size frame, System.Windows.Size viewport)
+    {
+        double scale = Math.Max(viewport.Width / frame.Width, viewport.Height / frame.Height);
+        double width = frame.Width * scale;
+        double height = frame.Height * scale;
+        return new System.Windows.Rect((viewport.Width - width) / 2, (viewport.Height - height) / 2, width, height);
+    }
 }
 
 internal sealed class GifLoop : IDisposable

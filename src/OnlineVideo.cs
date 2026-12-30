@@ -100,7 +100,7 @@ internal sealed class VideoUrlDialog : Form
             Padding = new Padding(13, 12, 10, 8)
         };
         Controls.Add(layout);
-        layout.Controls.Add(new Label { Text = "Direct HTTP or HTTPS video URL", AutoSize = true });
+        layout.Controls.Add(new Label { Text = "YouTube link or direct video URL", AutoSize = true });
         address.Text = current == null ? "" : current.AbsoluteUri;
         address.SelectAll();
         layout.Controls.Add(address);
@@ -115,8 +115,17 @@ internal sealed class VideoUrlDialog : Form
             Uri uri;
             if (OnlineVideo.TryParse(address.Text, out uri))
             {
-                VideoUri = uri;
-                DialogResult = DialogResult.OK;
+                string videoId;
+                if (YouTubeLink.IsYouTube(uri) && !YouTubeLink.TryGetVideoId(uri, out videoId))
+                {
+                    note.Text = "Choose a link to an individual YouTube video.";
+                    address.Focus();
+                }
+                else
+                {
+                    VideoUri = uri;
+                    DialogResult = DialogResult.OK;
+                }
             }
             else
             {

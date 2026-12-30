@@ -1,6 +1,6 @@
 # <img src="assets/animation-zones.png" width="48" align="middle" alt=""> Animation Zones
 
-Official home of **Animation Zones**, a standalone Windows desktop extension that reserves an animated strip at the bottom of a display. Its click-through playback leaves the workspace above the strip available for regular app windows. Animation Zones works directly with Windows and runs independently of PowerToys.
+Official home of **Animation Zones**, a standalone Windows desktop extension that reserves an animated strip at the bottom of a display. Local animations are click-through, leaving the workspace above the strip available for regular app windows. Animation Zones works directly with Windows and runs independently of PowerToys.
 
 [Download the Windows release](https://github.com/kiennkt05/animation-zones/releases/latest)
 
@@ -19,9 +19,11 @@ Create a shortcut to **Animation Zones.exe** and append `--startup` to its **Tar
 
 ### Play a video URL
 
-Open **Video URL…**, paste a direct HTTP or HTTPS link to a video file, and choose **Play URL**. H.264 MP4 works with the same settings as an imported clip. For example, use the [direct Moving Castle Strip link](https://github.com/kiennkt05/animation-zones/releases/download/v1.1.0/Moving.Castle.Strip.mp4).
+Open **Video URL…**, paste a YouTube watch, Shorts, live, or share link to a single video, and choose **Play URL**. Select Play in the muted YouTube player. It fills the selected display behind other windows and keeps its controls and aspect ratio. Windows reserves the lower row for the bottom of the player. Regular app windows share the upper work area. The video must allow embedding. [YouTube embedded player](https://developers.google.com/youtube/iframe_api_reference) · [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)
 
-Your last selected local animation keeps playing while the video downloads and whenever the URL is unavailable. **Aurora** is the fallback when there is no playable local selection. Animation Zones remembers the URL across launches and retries connection failures in the background. Select a local animation and click **Play selected** to turn off URL playback.
+Imported H.264 MP4s and direct HTTP or HTTPS links to H.264 MP4s fill the lower row with a centered crop. The video keeps its aspect ratio. [Direct Moving Castle Strip sample link](https://github.com/kiennkt05/animation-zones/releases/download/v1.1.0/Moving.Castle.Strip.mp4)
+
+When the URL is unavailable, Animation Zones plays the last selected local animation and uses **Aurora** if there is no playable local selection. It remembers the URL across launches and retries temporary connection failures. Select a local animation and click **Play selected** to turn off URL playback.
 
 ## Samples and creation prompts
 
@@ -51,18 +53,18 @@ The samples are silent H.264 loops at **1920 × 224**, ready to import. The prom
 
 > Create a painterly landscape with rolling green hills, distant mountains, drifting clouds, and a sky that fades from teal to warm yellow. A walking castle with colorful flags, a small running boy, and a scarecrow silhouette travel slowly from left to right. Keep the camera locked and let the hills and clouds drift at different speeds. Clear the figures from the frame before they re-enter so the landscape stays continuous at the join. Export a silent 60-second H.264 loop at 1920 × 224, 60 fps, with yuv420p pixel format.
 
-For a different row size, export at the dimensions shown in the library to keep the full composition visible. Animation Zones fills the strip and crops media with a different aspect ratio. It mutes MP4s and loops the whole file with no app-imposed duration limit.
+For a different row size, export at the dimensions shown in the library to keep the full composition visible. MP4 playback fills the strip and crops videos with a different aspect ratio. Animation Zones mutes MP4s and loops the whole file with no app-imposed duration limit.
 
 ## Windows support
 
 - **Runtime** — 64-bit Windows 10 or 11 with .NET Framework 4.8 and Windows media playback components for MP4.
 - **Work area** — Uses the Windows desktop appbar API on the chosen display. Maximized desktop windows respect the reservation. Animation Zones also nudges ordinary overlapping windows above the row. Elevated windows, protected windows, and exclusive full-screen apps can override these behaviors.
-- **Storage** — Imported clips, settings, and temporary URL downloads stay under `%LOCALAPPDATA%\Animation Zones`. The app connects to the video host when you configure an online source.
+- **Storage** — Imported clips, settings, temporary direct-video downloads, and a separate WebView2 browser profile stay under `%LOCALAPPDATA%\Animation Zones`. The app connects to the video host when you configure an online source.
 - **Release signing** — The executable is unsigned. You can build it locally from the source below.
 
 ## Build from source
 
-Clone the repository on 64-bit Windows and run the build in PowerShell. It uses the installed .NET Framework compiler and writes `build\Animation Zones.exe`.
+Clone the repository on 64-bit Windows and run the build in PowerShell. It uses the installed .NET Framework compiler, retrieves a pinned WebView2 SDK package from NuGet, and writes `build\Animation Zones.exe` and its runtime DLLs. Keep those files together.
 
 ```powershell
 .\build.ps1

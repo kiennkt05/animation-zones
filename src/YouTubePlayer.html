@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://www.youtube.com; frame-src https://www.youtube.com; style-src 'unsafe-inline'">
+<title>YouTube player · Animation Zones</title>
+<style>
+  html, body { width: 100%; height: 100%; margin: 0; background: #000; }
+  #player { display: block; width: 100%; height: 100%; margin: 0; border: 0; }
+</style>
+<div id="player"></div>
+<script>
+  const id = new URLSearchParams(location.search).get('video');
+  const notify = message => window.chrome.webview.postMessage(message);
+  let player;
+  let ready = false;
+  let playRequested = false;
+  let onScreen = false;
+
+  function startWhenVisible() {
+    if (!ready || !playRequested || !onScreen || document.visibilityState !== 'visible') return;
+    playRequested = false;
+    player.playVideo();
+  }
+
+  window.chrome.webview.addEventListener('message', ({ data }) => {
+    if (data === 'play') {
+      playRequested = true;
+      startWhenVisible();
+    } else if (data === 'pause') {
+      playRequested = false;
+      if (ready) player.pauseVideo();
+    }
+  });
+  document.addEventListener('visibilitychange', startWhenVisible);
+  window.addEventListener('offline', () => notify('offline'));
+
+  window.onYouTubeIframeAPIReady = function () {
+    player = new YT.Player('player', {
+      videoId: id,
+      host: 'https://www.youtube.com',
+      width: '100%',
+      height: '100%',
+      playerVars: { autoplay: 0, loop: 1, playlist: id, playsinline: 1, origin: location.origin },
+      events: {
+        onReady: () => {
+          ready = true;
+          player.mute();
+          const frame = player.getIframe();
+          frame.title = 'YouTube video player';
+          new IntersectionObserver(entries => {
+            onScreen = entries[0].intersectionRatio > 0.5;
+            startWhenVisible();
+          }, { threshold: [0, 0.51, 1] }).observe(frame);
+          notify('ready');
+        },
+        onStateChange: ({ data }) => {
+          if (data === YT.PlayerState.PLAYING) notify('playing');
+          if (data === YT.PlayerState.PAUSED) notify('paused');
+          if (data === YT.PlayerState.BUFFERING) notify('buffering');
+        },
+        onAutoplayBlocked: () => notify('autoplay-blocked'),
+        onError: ({ data }) => notify('error:' + data)
+      }
+    });
+  };
+</script>
+<script src="https://www.youtube.com/iframe_api" onerror="notify('offline')"></script>
+</html>

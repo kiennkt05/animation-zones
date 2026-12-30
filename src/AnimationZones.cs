@@ -32,6 +32,7 @@ internal static class Program
             }
             try
             {
+                InlineYouTubePlayer.RegisterAppIdentity();
                 string profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "Animation Zones");
                 using (var app = new ZoneApp(profile, signal, startup))
@@ -50,6 +51,7 @@ internal sealed class ZoneApp : ApplicationContext
     private readonly string placementFile;
     private readonly string urlFile;
     private readonly string onlineFolder;
+    private readonly string profile;
     private DisplayPlacement placement;
     private readonly DesktopBand band = new DesktopBand();
     private readonly AnimationWindow overlay = new AnimationWindow();
@@ -67,12 +69,14 @@ internal sealed class ZoneApp : ApplicationContext
     private string fallbackFile = AnimationWindow.BuiltIn;
     private Uri onlineUri;
     private string onlineFile;
+    private InlineYouTubePlayer youTube;
     private CancellationTokenSource pendingDownload;
     private DateTime retryOnlineAt;
     private bool hadNetwork = true;
 
     public ZoneApp(string profile, EventWaitHandle openLibrary, bool startup)
     {
+        this.profile = profile;
         this.openLibrary = openLibrary;
         libraryFolder = Path.Combine(profile, "Animations");
         selectionFile = Path.Combine(profile, "AnimationZones.selection");
@@ -149,14 +153,17 @@ internal sealed class ZoneApp : ApplicationContext
         slot = placement.ReadLowerRow(band, out positionStatus);
         if (slot == null || !visible)
         {
+            CloseYouTube();
             band.Release();
             if (overlay.Visible) overlay.Hide();
         }
         else
         {
-            overlay.ShowInZone(slot.Bounds);
+            overlay.ShowInZone(youTube == null ? slot.Bounds : slot.Display.Bounds);
             if (!band.Reserve(overlay.Handle, slot))
                 positionStatus = "The animation is positioned. Windows could not reserve the lower work area.";
+            if (youTube != null && !InlineYouTubePlayer.Fits(overlay.ClientSize, overlay.DeviceDpi))
+                CloseYouTube();
             DesktopBand.KeepWindowsAbove(slot);
             if (library != null && library.Visible && library.Bounds.Bottom > slot.Bounds.Top)
                 library.PlaceIn(UpperArea());
@@ -269,6 +276,7 @@ internal sealed class ZoneApp : ApplicationContext
             OnlineVideo.Delete(urlFile);
         }
         CancelDownload();
+        CloseYouTube();
         ClearOnlineFile();
     }
 
@@ -290,8 +298,65 @@ internal sealed class ZoneApp : ApplicationContext
         }
         if (!hadNetwork) retryOnlineAt = DateTime.MinValue;
         hadNetwork = true;
+        if (YouTubeLink.IsYouTube(onlineUri))
+        {
+            UpdateYouTubePlayback();
+            return;
+        }
         if (pendingDownload == null && onlineFile == null && DateTime.UtcNow >= retryOnlineAt)
             LoadVideoUrl();
+    }
+
+    private void UpdateYouTubePlayback()
+    {
+        if (youTube != null || DateTime.UtcNow < retryOnlineAt || slot == null || !visible) return;
+
+        string videoId;
+        if (!YouTubeLink.TryGetVideoId(onlineUri, out videoId))
+        {
+            retryOnlineAt = DateTime.MaxValue;
+            message = "Choose a link to an individual YouTube video.";
+            RefreshLibrary();
+            return;
+        }
+
+        if (!InlineYouTubePlayer.Fits(slot.Display.Bounds.Size, overlay.DeviceDpi))
+        {
+            retryOnlineAt = DateTime.UtcNow.AddSeconds(3);
+            message = "The display is too small for YouTube. Playing your local animation.";
+            RefreshLibrary();
+            return;
+        }
+
+        var player = new InlineYouTubePlayer(videoId);
+        youTube = player;
+        player.PlaybackStatus += delegate(string status)
+        {
+            if (youTube != player) return;
+            message = status;
+            RefreshLibrary();
+        };
+        player.PlaybackFailed += delegate(string reason, bool retry)
+        {
+            if (youTube != player) return;
+            RestoreLocalPlayback();
+            retryOnlineAt = retry ? DateTime.UtcNow.AddMinutes(1) : DateTime.MaxValue;
+            message = reason;
+            RefreshLibrary();
+        };
+        message = "Loading YouTube…";
+        overlay.AttachPlayer(player, slot.Display.Bounds);
+        RefreshLibrary();
+        player.LoadPlayer(profile);
+    }
+
+    private void CloseYouTube()
+    {
+        var player = youTube;
+        if (player == null) return;
+        youTube = null;
+        overlay.DetachPlayer(player, visible && slot != null ? slot.Bounds : (Rectangle?)null);
+        player.Dispose();
     }
 
     private async void LoadVideoUrl()
@@ -337,6 +402,7 @@ internal sealed class ZoneApp : ApplicationContext
 
     private void RestoreLocalPlayback()
     {
+        CloseYouTube();
         try { overlay.Play(fallbackFile); }
         catch (Exception error)
         {
@@ -436,6 +502,7 @@ internal sealed class ZoneApp : ApplicationContext
     private void TogglePause()
     {
         overlay.TogglePause();
+        if (youTube != null) youTube.SetPaused(overlay.Paused);
         UpdateZone();
     }
 
@@ -451,7 +518,8 @@ internal sealed class ZoneApp : ApplicationContext
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-        string name = onlineFile != null ? "Online video · " + onlineUri.Host :
+        string name = youTube != null && youTube.IsReady ? "YouTube · Full display" :
+            onlineFile != null ? "Online video · " + onlineUri.Host :
             overlay.ActiveFile == AnimationWindow.BuiltIn ? "Aurora" : Path.GetFileNameWithoutExtension(overlay.ActiveFile);
         library.RefreshItems(paths, overlay.ActiveFile, positionStatus, message, name, visible, overlay.Paused);
     }
@@ -509,6 +577,7 @@ internal sealed class ZoneApp : ApplicationContext
     {
         updates.Stop();
         CancelDownload();
+        CloseYouTube();
         band.Release();
         overlay.Close();
         ClearOnlineFile();
@@ -521,6 +590,7 @@ internal sealed class ZoneApp : ApplicationContext
         if (disposing)
         {
             updates.Dispose();
+            CloseYouTube();
             band.Dispose();
             overlay.Dispose();
             if (library != null) library.Dispose();
