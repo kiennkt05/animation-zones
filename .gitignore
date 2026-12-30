@@ -1,0 +1,7 @@
+/build/
+/bin/
+/obj/
+*.user
+*.tmp
+*.importing
+__pycache__/
